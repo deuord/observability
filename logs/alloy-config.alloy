@@ -1,0 +1,36 @@
+logging {
+	level = "info"
+}
+
+// Alloy 作为统一 OTLP 入口：Go 程序把 OTel 日志发到宿主机 14318（容器内 4318）
+otelcol.receiver.otlp "default" {
+	grpc {
+		endpoint = "0.0.0.0:4317"
+	}
+
+	http {
+		endpoint = "0.0.0.0:4318"
+	}
+
+	output {
+		logs = [otelcol.processor.batch.default.input]
+	}
+}
+
+otelcol.processor.batch "default" {
+	timeout         = "5s"
+	send_batch_size = 100
+
+	output {
+		logs = [otelcol.exporter.otlphttp.default.input]
+	}
+}
+
+// Loki 3.0+ 原生 OTLP 端点：LogLine 直接是 OTel Body，其余属性进 Structured Metadata，
+// 不再需要 loki.resource.labels / loki.attribute.labels 这类 Loki 专属 hint。
+// otlphttp 会在 client.endpoint 后自动追加 /v1/logs，即 POST http://loki:3100/otlp/v1/logs。
+otelcol.exporter.otlphttp "default" {
+	client {
+		endpoint = "http://loki:3100/otlp"
+	}
+}

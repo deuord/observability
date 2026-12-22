@@ -1,0 +1,15 @@
+# 本地数据库数据（容器写入，不进版本库）
+mysql_data/
+
+# 凭据：只放本机，绝不提交
+.env
+
+# 日志
+app.log
+
+# IDE 配置
+.idea/
+
+# 编译产物
+/logs/logs
+/logs/logstudy

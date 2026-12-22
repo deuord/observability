@@ -1,0 +1,61 @@
+services:
+  db:
+    image: mysql:8.4.2
+    environment:
+      TZ: Asia/Shanghai
+      # 凭据从 .env 读取，未设置时回退到本地默认值；.env 不进版本库
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-rootpass}
+      MYSQL_DATABASE: logstudy
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 5s
+      timeout: 1s
+      retries: 10
+    ports:
+      - "3308:3306"
+    volumes:
+      - ./mysql_data:/var/lib/mysql
+      - ./initdb:/docker-entrypoint-initdb.d
+
+  loki:
+    image: grafana/loki:3.7.9
+    container_name: logstudy-loki
+    command: -config.file=/etc/loki/local-config.yaml
+    ports:
+      - "3100:3100"
+    volumes:
+      - ./loki-config.yaml:/etc/loki/local-config.yaml:ro
+      - loki-data:/loki
+
+  alloy:
+    image: grafana/alloy:v1.23.0
+    container_name: logstudy-alloy
+    command: run /etc/alloy/config.alloy
+    ports:
+      # 宿主机端口避开本机已运行的 Tempo（占用 4317/4318）；容器内仍是 4317/4318
+      - "14317:4317"
+      - "14318:4318"
+      - "12345:12345"
+    volumes:
+      - ./alloy-config.alloy:/etc/alloy/config.alloy:ro
+    depends_on:
+      - loki
+
+  grafana:
+    image: grafana/grafana:11.5.1
+    container_name: logstudy-grafana
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./grafana-datasources.yaml:/etc/grafana/provisioning/datasources/datasources.yaml:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - loki
+
+volumes:
+  loki-data:
+  grafana-data:
