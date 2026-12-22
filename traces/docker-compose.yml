@@ -1,0 +1,40 @@
+services:
+  tempo:
+    image: grafana/tempo:3.1.1
+    command: -config.file=/etc/tempo/config.yaml
+    ports:
+      - "3200:3200"
+    volumes:
+      - ./tempo-config.yaml:/etc/tempo/config.yaml:ro
+      - tempo-data:/var/tempo
+
+  alloy:
+    image: grafana/alloy:v1.23.0
+    command: run /etc/alloy/config.alloy
+    ports:
+      # 宿主机端口避开 logs 子项目占用的 14317/14318
+      - "24317:4317"
+      - "24318:4318"
+    volumes:
+      - ./alloy-config.alloy:/etc/alloy/config.alloy:ro
+    depends_on:
+      - tempo
+
+  grafana:
+    image: grafana/grafana:11.5.1
+    ports:
+      # 避开 logs 子项目占用的 3000
+      - "3001:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./grafana-datasources.yaml:/etc/grafana/provisioning/datasources/datasources.yaml:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - tempo
+
+volumes:
+  tempo-data:
+  grafana-data:

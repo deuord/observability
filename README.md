@@ -13,17 +13,18 @@
 | 目录 | 内容 | 状态 |
 | --- | --- | --- |
 | [logs/](logs/README.md) | Go slog → stdout + OTLP → Alloy → Loki 原生 OTLP → Grafana | ✅ 已跑通 |
-| [traces/](traces/README.md) | OTel Traces SDK → Alloy → Tempo → Grafana | ⏳ 尚未开始 |
+| [traces/](traces/README.md) | OTel Traces SDK → Alloy → Tempo → Grafana | ✅ 已跑通 |
 | [metrics/](metrics/README.md) | OTel Metrics SDK → Alloy → Prometheus / Mimir → Grafana | ⏳ 尚未开始 |
 
 ## 端口规划（子项目按需单独启动，避免冲突）
 
 | 组件 | 端口 | 说明 |
 | --- | --- | --- |
-| Go 应用 | 8080 | HTTP API |
+| Go 应用 | 8080（logs）/ 8081（traces） | HTTP API |
 | Loki | 3100 | 日志查询与原生 OTLP `/otlp/v1/logs` |
-| Alloy（OTLP） | 14317 (gRPC) / 14318 (HTTP) | 宿主机端口，避开本机其他项目占用的 4317/4318 |
-| Grafana | 3000 | 统一看板（admin / admin） |
+| Tempo | 3200 | 链路查询 |
+| Alloy（OTLP） | 14317/14318（logs）/ 24317/24318（traces） | 宿主机端口，避开本机其他项目占用的 4317/4318 |
+| Grafana | 3000（logs）/ 3001（traces） | 统一看板（admin / admin） |
 | MySQL | 3308 | 示例订单库 |
 
-> 注意：Grafana 和 Alloy 端口是全局唯一的，三个子项目同时启动时需各自改端口或只启一个。
+> 端口已按子项目错开，logs 与 traces 可以同时启动；本机 4317/4318 被其他项目容器占用，故两个子项目的 Alloy 都映射到 14xxx / 24xxx。
