@@ -8,6 +8,7 @@ import (
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/exporters/otlp/otlptrace/otlptracehttp"
 	"go.opentelemetry.io/otel/sdk/resource"
 	sdktrace "go.opentelemetry.io/otel/sdk/trace"
@@ -24,8 +25,14 @@ func LoggerFrom(ctx context.Context) *slog.Logger {
 	return slog.Default()
 }
 
+// WithLogger 把（带 request_id 的）logger 放回 ctx，供下游 handler 继续取用。
+func WithLogger(ctx context.Context, l *slog.Logger) context.Context {
+	return context.WithValue(ctx, loggerKey{}, l)
+}
+
 // NewTracerProvider 建立 OTLP HTTP exporter 与 BatchSpanProcessor。
 // endpoint 格式为 host:port（不含 http://），例如 localhost:24318。
+// resource 属性与 telemetry/log.go 保持一致，Tempo 与 Loki 里的服务标识才能对上。
 func NewTracerProvider(ctx context.Context, endpoint string) (*sdktrace.TracerProvider, error) {
 	exporter, err := otlptracehttp.New(ctx, otlptracehttp.WithEndpoint(endpoint), otlptracehttp.WithInsecure())
 	if err != nil {
@@ -45,7 +52,18 @@ func NewTracerProvider(ctx context.Context, endpoint string) (*sdktrace.TracerPr
 	return provider, nil
 }
 
+type statusRecorder struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusRecorder) WriteHeader(code int) {
+	w.status = code
+	w.ResponseWriter.WriteHeader(code)
+}
+
 // TracingMiddleware 为每个请求创建 root span，并把真实 trace_id / span_id 注入日志和响应头。
+// 必须套在 AccessLogMiddleware 外层：span 先建好，access log 才能带上 trace_id。
 func TracingMiddleware(next http.Handler) http.Handler {
 	tracer := otel.Tracer("observability/traces")
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -61,6 +79,14 @@ func TracingMiddleware(next http.Handler) http.Handler {
 		sc := span.SpanContext()
 		w.Header().Set("X-Trace-ID", sc.TraceID().String())
 		logger := slog.Default().With("trace_id", sc.TraceID().String(), "span_id", sc.SpanID().String())
-		next.ServeHTTP(w, r.WithContext(context.WithValue(ctx, loggerKey{}, logger)))
+
+		rec := &statusRecorder{ResponseWriter: w, status: http.StatusOK}
+		next.ServeHTTP(rec, r.WithContext(WithLogger(ctx, logger)))
+
+		// 把 HTTP 结果写回 span：5xx 标成 Error，Tempo 瀑布图里一眼能看到失败请求。
+		span.SetAttributes(attribute.Int("http.response.status_code", rec.status))
+		if rec.status >= 500 {
+			span.SetStatus(codes.Error, http.StatusText(rec.status))
+		}
 	})
 }

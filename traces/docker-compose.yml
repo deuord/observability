@@ -1,9 +1,38 @@
 services:
+  db:
+    image: mysql:8.4.2
+    environment:
+      TZ: Asia/Shanghai
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-rootpass}
+      MYSQL_DATABASE: logstudy
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 5s
+      timeout: 1s
+      retries: 10
+    ports:
+      # 避开 logs 的 3308，两个阶段可以同时启动对照
+      - "3309:3306"
+    volumes:
+      - ./mysql_data:/var/lib/mysql
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+
+  loki:
+    image: grafana/loki:3.7.9
+    command: -config.file=/etc/loki/local-config.yaml
+    ports:
+      # 容器内仍是 3100；宿主机 3101 避开 logs 的 3100
+      - "3101:3100"
+    volumes:
+      - ./loki-config.yaml:/etc/loki/local-config.yaml:ro
+      - loki-data:/loki
+
   tempo:
     image: grafana/tempo:3.1.1
     command: -config.file=/etc/tempo/config.yaml
     ports:
-      - "3200:3200"
+      # 本机已有 env-tempo-1 占用宿主机的 3200，这里映射到 3201；容器内仍是 3200
+      - "3201:3200"
     volumes:
       - ./tempo-config.yaml:/etc/tempo/config.yaml:ro
       - tempo-data:/var/tempo
@@ -12,18 +41,19 @@ services:
     image: grafana/alloy:v1.23.0
     command: run /etc/alloy/config.alloy
     ports:
-      # 宿主机端口避开 logs 子项目占用的 14317/14318
+      # 宿主机端口避开 logs 的 14317/14318 和本机其他项目占用的 4317/4318
       - "24317:4317"
       - "24318:4318"
     volumes:
       - ./alloy-config.alloy:/etc/alloy/config.alloy:ro
     depends_on:
+      - loki
       - tempo
 
   grafana:
     image: grafana/grafana:11.5.1
     ports:
-      # 避开 logs 子项目占用的 3000
+      # 避开 logs 的 3000
       - "3001:3000"
     environment:
       GF_SECURITY_ADMIN_USER: admin
@@ -33,8 +63,10 @@ services:
       - ./grafana-datasources.yaml:/etc/grafana/provisioning/datasources/datasources.yaml:ro
       - grafana-data:/var/lib/grafana
     depends_on:
+      - loki
       - tempo
 
 volumes:
+  loki-data:
   tempo-data:
   grafana-data:
