@@ -16,7 +16,8 @@ type productInput struct {
 
 func (h *Handler) CreateProduct(c *gin.Context) {
 	var in productInput
-	if !common.BindJSON(c, &in) {
+	if err := c.ShouldBindJSON(&in); err != nil {
+		h.fail(c, common.BadRequest(err.Error()))
 		return
 	}
 	ctx := c.Request.Context()
@@ -66,7 +67,8 @@ func (h *Handler) UpdateProduct(c *gin.Context) {
 		return
 	}
 	var in productInput
-	if !common.BindJSON(c, &in) {
+	if err := c.ShouldBindJSON(&in); err != nil {
+		h.fail(c, common.BadRequest(err.Error()))
 		return
 	}
 	ctx := c.Request.Context()

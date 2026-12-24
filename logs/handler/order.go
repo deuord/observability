@@ -84,7 +84,8 @@ func recalcOrderTotal(ctx context.Context, q *query.Query, orderID int64) error 
 
 func (h *Handler) CreateOrder(c *gin.Context) {
 	var in orderCreateInput
-	if !common.BindJSON(c, &in) {
+	if err := c.ShouldBindJSON(&in); err != nil {
+		h.fail(c, common.BadRequest(err.Error()))
 		return
 	}
 	ctx := c.Request.Context()
@@ -178,7 +179,8 @@ func (h *Handler) UpdateOrder(c *gin.Context) {
 		return
 	}
 	var in orderUpdateInput
-	if !common.BindJSON(c, &in) {
+	if err := c.ShouldBindJSON(&in); err != nil {
+		h.fail(c, common.BadRequest(err.Error()))
 		return
 	}
 	ctx := c.Request.Context()
@@ -240,7 +242,8 @@ func (h *Handler) AddOrderItem(c *gin.Context) {
 		return
 	}
 	var in orderItemInput
-	if !common.BindJSON(c, &in) {
+	if err := c.ShouldBindJSON(&in); err != nil {
+		h.fail(c, common.BadRequest(err.Error()))
 		return
 	}
 	ctx := c.Request.Context()
@@ -296,7 +299,8 @@ func (h *Handler) UpdateOrderItem(c *gin.Context) {
 		return
 	}
 	var in itemQuantityInput
-	if !common.BindJSON(c, &in) {
+	if err := c.ShouldBindJSON(&in); err != nil {
+		h.fail(c, common.BadRequest(err.Error()))
 		return
 	}
 	ctx := c.Request.Context()

@@ -1,4 +1,4 @@
-// Package common 统一 HTTP 响应、错误映射、参数绑定与分页。
+// Package common 统一 HTTP 响应、错误映射与请求参数解析。
 package common
 
 import (
@@ -56,15 +56,6 @@ func Fail(c *gin.Context, err error) {
 		status, msg = http.StatusNotFound, "not found"
 	}
 	c.AbortWithStatusJSON(status, Response{status, msg, nil})
-}
-
-// BindJSON 绑定并校验请求体；失败时已写 400 响应，返回 false。
-func BindJSON(c *gin.Context, dst any) bool {
-	if err := c.ShouldBindJSON(dst); err != nil {
-		c.AbortWithStatusJSON(http.StatusBadRequest, Response{http.StatusBadRequest, err.Error(), nil})
-		return false
-	}
-	return true
 }
 
 // PathID 解析正整数路径参数；失败时已写 400 响应。

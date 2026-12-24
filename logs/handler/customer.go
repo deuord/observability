@@ -19,7 +19,8 @@ type customerInput struct {
 
 func (h *Handler) CreateCustomer(c *gin.Context) {
 	var in customerInput
-	if !common.BindJSON(c, &in) {
+	if err := c.ShouldBindJSON(&in); err != nil {
+		h.fail(c, common.BadRequest(err.Error()))
 		return
 	}
 	ctx := c.Request.Context()
@@ -80,7 +81,8 @@ func (h *Handler) UpdateCustomer(c *gin.Context) {
 		return
 	}
 	var in customerInput
-	if !common.BindJSON(c, &in) {
+	if err := c.ShouldBindJSON(&in); err != nil {
+		h.fail(c, common.BadRequest(err.Error()))
 		return
 	}
 	ctx := c.Request.Context()
