@@ -2,6 +2,7 @@ package handler
 
 import (
 	"errors"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -48,7 +49,17 @@ func (h *Handler) CreateCustomer(c *gin.Context) {
 }
 
 func (h *Handler) ListCustomers(c *gin.Context) {
-	page, size := common.Page(c)
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	if page < 1 {
+		page = 1
+	}
+	size, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
+	if size < 1 {
+		size = 20
+	}
+	if size > 100 {
+		size = 100
+	}
 	ctx := c.Request.Context()
 	do := h.q.Customer.WithContext(ctx)
 	if kw := c.Query("keyword"); kw != "" {
@@ -63,8 +74,9 @@ func (h *Handler) ListCustomers(c *gin.Context) {
 }
 
 func (h *Handler) GetCustomer(c *gin.Context) {
-	id, ok := common.PathID(c, "id")
-	if !ok {
+	id, parseErr := strconv.ParseInt(c.Param("id"), 10, 64)
+	if parseErr != nil || id <= 0 {
+		h.fail(c, common.BadRequest("invalid id"))
 		return
 	}
 	row, err := h.q.Customer.WithContext(c.Request.Context()).Where(h.q.Customer.ID.Eq(id)).First()
@@ -76,8 +88,9 @@ func (h *Handler) GetCustomer(c *gin.Context) {
 }
 
 func (h *Handler) UpdateCustomer(c *gin.Context) {
-	id, ok := common.PathID(c, "id")
-	if !ok {
+	id, parseErr := strconv.ParseInt(c.Param("id"), 10, 64)
+	if parseErr != nil || id <= 0 {
+		h.fail(c, common.BadRequest("invalid id"))
 		return
 	}
 	var in customerInput
@@ -113,8 +126,9 @@ func (h *Handler) UpdateCustomer(c *gin.Context) {
 }
 
 func (h *Handler) DeleteCustomer(c *gin.Context) {
-	id, ok := common.PathID(c, "id")
-	if !ok {
+	id, parseErr := strconv.ParseInt(c.Param("id"), 10, 64)
+	if parseErr != nil || id <= 0 {
+		h.fail(c, common.BadRequest("invalid id"))
 		return
 	}
 	ctx := c.Request.Context()

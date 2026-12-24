@@ -39,7 +39,7 @@ otel/trace SDK（otelgin + GORM 插件自动埋点）─────────
 
 ```text
 main.go                   # 6 个环境变量直接读；初始化 Logger + Tracer Provider；GORM 挂 OTel 插件；HTTP server；优雅退出
-common/response.go        # 与 logs 相同的统一响应/分页/错误映射/请求参数解析；请求体由 handler 直接调用 Gin 的 c.ShouldBindJSON
+common/response.go        # 与 logs 相同的统一响应/分页结构与错误映射；handler 直接调用 Gin 的 c.ShouldBindJSON，路径/查询参数用 c.Param/c.Query 与 strconv
 handler/{handler,customer,product,order}.go  # 同样的四表 CRUD 接口；用 middleware.LoggerFrom 写请求级日志
 router/router.go          # gin.Recovery + otelgin.Middleware("order-api") + middleware.AccessLog；全部 REST 路由
 middleware/accesslog.go   # 从真实 span 取 trace_id/span_id，写 X-Trace-ID/X-Request-ID 与 http.access

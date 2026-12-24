@@ -8,7 +8,7 @@
 
 ```text
 main.go                   # 读环境变量、初始化 slog/OTLP/GORM、启动 Gin、优雅退出（先停 HTTP 再 flush OTel）
-common/response.go        # 统一响应 {code,message,data}、分页、HTTP 错误映射、PathID/QueryID/Page 请求解析；请求体由 handler 直接调用 Gin 的 c.ShouldBindJSON
+common/response.go        # 统一响应 {code,message,data}、分页结构与 HTTP 错误映射；handler 直接调用 Gin 的 c.ShouldBindJSON，路径/查询参数用 c.Param/c.Query 与 strconv
 handler/
   handler.go              # Handler 持有 *query.Query；Health；统一错误日志 + 错误响应
   customer.go             # 客户接口（含邮箱唯一校验、被订单引用时禁止删除）

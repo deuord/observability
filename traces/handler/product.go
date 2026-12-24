@@ -1,6 +1,8 @@
 package handler
 
 import (
+	"strconv"
+
 	"github.com/gin-gonic/gin"
 
 	"observability/traces/common"
@@ -34,7 +36,17 @@ func (h *Handler) CreateProduct(c *gin.Context) {
 }
 
 func (h *Handler) ListProducts(c *gin.Context) {
-	page, size := common.Page(c)
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	if page < 1 {
+		page = 1
+	}
+	size, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
+	if size < 1 {
+		size = 20
+	}
+	if size > 100 {
+		size = 100
+	}
 	ctx := c.Request.Context()
 	do := h.q.Product.WithContext(ctx)
 	if kw := c.Query("keyword"); kw != "" {
@@ -49,8 +61,9 @@ func (h *Handler) ListProducts(c *gin.Context) {
 }
 
 func (h *Handler) GetProduct(c *gin.Context) {
-	id, ok := common.PathID(c, "id")
-	if !ok {
+	id, parseErr := strconv.ParseInt(c.Param("id"), 10, 64)
+	if parseErr != nil || id <= 0 {
+		h.fail(c, common.BadRequest("invalid id"))
 		return
 	}
 	row, err := h.q.Product.WithContext(c.Request.Context()).Where(h.q.Product.ID.Eq(id)).First()
@@ -62,8 +75,9 @@ func (h *Handler) GetProduct(c *gin.Context) {
 }
 
 func (h *Handler) UpdateProduct(c *gin.Context) {
-	id, ok := common.PathID(c, "id")
-	if !ok {
+	id, parseErr := strconv.ParseInt(c.Param("id"), 10, 64)
+	if parseErr != nil || id <= 0 {
+		h.fail(c, common.BadRequest("invalid id"))
 		return
 	}
 	var in productInput
@@ -92,8 +106,9 @@ func (h *Handler) UpdateProduct(c *gin.Context) {
 }
 
 func (h *Handler) DeleteProduct(c *gin.Context) {
-	id, ok := common.PathID(c, "id")
-	if !ok {
+	id, parseErr := strconv.ParseInt(c.Param("id"), 10, 64)
+	if parseErr != nil || id <= 0 {
+		h.fail(c, common.BadRequest("invalid id"))
 		return
 	}
 	ctx := c.Request.Context()

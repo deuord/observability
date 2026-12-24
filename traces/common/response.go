@@ -1,10 +1,9 @@
-// Package common 统一 HTTP 响应、错误映射与请求参数解析。
+// Package common 统一 HTTP 响应与错误映射。
 package common
 
 import (
 	"errors"
 	"net/http"
-	"strconv"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -56,46 +55,6 @@ func Fail(c *gin.Context, err error) {
 		status, msg = http.StatusNotFound, "not found"
 	}
 	c.AbortWithStatusJSON(status, Response{status, msg, nil})
-}
-
-// PathID 解析正整数路径参数；失败时已写 400 响应。
-func PathID(c *gin.Context, name string) (int64, bool) {
-	id, err := strconv.ParseInt(c.Param(name), 10, 64)
-	if err != nil || id <= 0 {
-		c.AbortWithStatusJSON(http.StatusBadRequest, Response{http.StatusBadRequest, "invalid " + name, nil})
-		return 0, false
-	}
-	return id, true
-}
-
-// QueryID 解析可选的正整数查询参数；缺省返回 0,true。
-func QueryID(c *gin.Context, name string) (int64, bool) {
-	raw := c.Query(name)
-	if raw == "" {
-		return 0, true
-	}
-	id, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || id <= 0 {
-		c.AbortWithStatusJSON(http.StatusBadRequest, Response{http.StatusBadRequest, "invalid " + name, nil})
-		return 0, false
-	}
-	return id, true
-}
-
-// Page 读取 page(默认1)/page_size(默认20，最大100)。
-func Page(c *gin.Context) (page, size int) {
-	page, _ = strconv.Atoi(c.DefaultQuery("page", "1"))
-	if page < 1 {
-		page = 1
-	}
-	size, _ = strconv.Atoi(c.DefaultQuery("page_size", "20"))
-	if size < 1 {
-		size = 20
-	}
-	if size > 100 {
-		size = 100
-	}
-	return
 }
 
 func PageData[T any](items []T, total int64, page, size int) PageResult[T] {

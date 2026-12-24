@@ -3,6 +3,7 @@ package handler
 import (
 	"context"
 	"errors"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 	"gorm.io/gorm"
@@ -137,10 +138,25 @@ func (h *Handler) CreateOrder(c *gin.Context) {
 }
 
 func (h *Handler) ListOrders(c *gin.Context) {
-	page, size := common.Page(c)
-	customerID, ok := common.QueryID(c, "customer_id")
-	if !ok {
-		return
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	if page < 1 {
+		page = 1
+	}
+	size, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
+	if size < 1 {
+		size = 20
+	}
+	if size > 100 {
+		size = 100
+	}
+	var customerID int64
+	if raw := c.Query("customer_id"); raw != "" {
+		parsed, parseErr := strconv.ParseInt(raw, 10, 64)
+		if parseErr != nil || parsed <= 0 {
+			h.fail(c, common.BadRequest("invalid customer_id"))
+			return
+		}
+		customerID = parsed
 	}
 	ctx := c.Request.Context()
 	do := h.q.Order.WithContext(ctx)
@@ -159,8 +175,9 @@ func (h *Handler) ListOrders(c *gin.Context) {
 }
 
 func (h *Handler) GetOrder(c *gin.Context) {
-	id, ok := common.PathID(c, "id")
-	if !ok {
+	id, parseErr := strconv.ParseInt(c.Param("id"), 10, 64)
+	if parseErr != nil || id <= 0 {
+		h.fail(c, common.BadRequest("invalid id"))
 		return
 	}
 	ctx := c.Request.Context()
@@ -174,8 +191,9 @@ func (h *Handler) GetOrder(c *gin.Context) {
 }
 
 func (h *Handler) UpdateOrder(c *gin.Context) {
-	id, ok := common.PathID(c, "id")
-	if !ok {
+	id, parseErr := strconv.ParseInt(c.Param("id"), 10, 64)
+	if parseErr != nil || id <= 0 {
+		h.fail(c, common.BadRequest("invalid id"))
 		return
 	}
 	var in orderUpdateInput
@@ -207,8 +225,9 @@ func (h *Handler) UpdateOrder(c *gin.Context) {
 }
 
 func (h *Handler) DeleteOrder(c *gin.Context) {
-	id, ok := common.PathID(c, "id")
-	if !ok {
+	id, parseErr := strconv.ParseInt(c.Param("id"), 10, 64)
+	if parseErr != nil || id <= 0 {
+		h.fail(c, common.BadRequest("invalid id"))
 		return
 	}
 	ctx := c.Request.Context()
@@ -237,8 +256,9 @@ func (h *Handler) DeleteOrder(c *gin.Context) {
 }
 
 func (h *Handler) AddOrderItem(c *gin.Context) {
-	id, ok := common.PathID(c, "id")
-	if !ok {
+	id, parseErr := strconv.ParseInt(c.Param("id"), 10, 64)
+	if parseErr != nil || id <= 0 {
+		h.fail(c, common.BadRequest("invalid id"))
 		return
 	}
 	var in orderItemInput
@@ -290,12 +310,14 @@ func (h *Handler) AddOrderItem(c *gin.Context) {
 }
 
 func (h *Handler) UpdateOrderItem(c *gin.Context) {
-	id, ok := common.PathID(c, "id")
-	if !ok {
+	id, parseErr := strconv.ParseInt(c.Param("id"), 10, 64)
+	if parseErr != nil || id <= 0 {
+		h.fail(c, common.BadRequest("invalid id"))
 		return
 	}
-	itemID, ok := common.PathID(c, "item_id")
-	if !ok {
+	itemID, parseErr := strconv.ParseInt(c.Param("item_id"), 10, 64)
+	if parseErr != nil || itemID <= 0 {
+		h.fail(c, common.BadRequest("invalid item_id"))
 		return
 	}
 	var in itemQuantityInput
@@ -340,12 +362,14 @@ func (h *Handler) UpdateOrderItem(c *gin.Context) {
 }
 
 func (h *Handler) RemoveOrderItem(c *gin.Context) {
-	id, ok := common.PathID(c, "id")
-	if !ok {
+	id, parseErr := strconv.ParseInt(c.Param("id"), 10, 64)
+	if parseErr != nil || id <= 0 {
+		h.fail(c, common.BadRequest("invalid id"))
 		return
 	}
-	itemID, ok := common.PathID(c, "item_id")
-	if !ok {
+	itemID, parseErr := strconv.ParseInt(c.Param("item_id"), 10, 64)
+	if parseErr != nil || itemID <= 0 {
+		h.fail(c, common.BadRequest("invalid item_id"))
 		return
 	}
 	ctx := c.Request.Context()
