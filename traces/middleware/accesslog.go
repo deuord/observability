@@ -10,36 +10,26 @@ import (
 	"strings"
 	"time"
 
-	"observability/traces/telemetry"
+	"github.com/gin-gonic/gin"
+	"go.opentelemetry.io/otel/trace"
 )
 
-// LoggerFrom 返回当前请求的 logger；trace_id / span_id 由 telemetry.TracingMiddleware 绑定。
+type ctxKey int
+
+const loggerKey ctxKey = iota
+
+// LoggerFrom 取请求级 logger（已带 trace_id / span_id / request_id）。
 func LoggerFrom(ctx context.Context) *slog.Logger {
-	return telemetry.LoggerFrom(ctx)
+	if l, ok := ctx.Value(loggerKey).(*slog.Logger); ok {
+		return l
+	}
+	return slog.Default()
 }
 
-// newID 只用于生成请求级 request_id；trace_id 已改为从真实 OTel span context 取，不再随机生成。
 func newID(n int) string {
 	b := make([]byte, n)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
-}
-
-type statusWriter struct {
-	http.ResponseWriter
-	status int
-	bytes  int
-}
-
-func (w *statusWriter) WriteHeader(code int) {
-	w.status = code
-	w.ResponseWriter.WriteHeader(code)
-}
-
-func (w *statusWriter) Write(p []byte) (int, error) {
-	n, err := w.ResponseWriter.Write(p)
-	w.bytes += n
-	return n, err
 }
 
 func clientIP(r *http.Request) string {
@@ -53,28 +43,28 @@ func clientIP(r *http.Request) string {
 	return host
 }
 
-// AccessLogMiddleware 给每个请求补上 request_id，并在请求结束时打 access log。
-// 它必须跑在 TracingMiddleware 里面：那时候 logger 已经带上真实的 trace_id / span_id。
-func AccessLogMiddleware(next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+// AccessLog 读取 otelgin 已写入 ctx 的真实 span，把同一个 trace_id 写进日志和响应头。
+// 必须注册在 otelgin.Middleware 之后。
+func AccessLog() gin.HandlerFunc {
+	return func(c *gin.Context) {
 		start := time.Now()
+		sc := trace.SpanContextFromContext(c.Request.Context())
+		traceID, spanID := sc.TraceID().String(), sc.SpanID().String()
 		requestID := newID(6)
+		logger := slog.Default().With("trace_id", traceID, "span_id", spanID, "request_id", requestID)
+		c.Request = c.Request.WithContext(context.WithValue(c.Request.Context(), loggerKey, logger))
+		c.Header("X-Trace-ID", traceID)
+		c.Header("X-Request-ID", requestID)
 
-		logger := telemetry.LoggerFrom(r.Context()).With("request_id", requestID)
-		ctx := telemetry.WithLogger(r.Context(), logger)
-
-		w.Header().Set("X-Request-ID", requestID)
-
-		sw := &statusWriter{ResponseWriter: w, status: 200}
-		next.ServeHTTP(sw, r.WithContext(ctx))
+		c.Next()
 
 		logger.Info("http.access",
-			"method", r.Method,
-			"path", r.URL.Path,
-			"status", sw.status,
-			"body_size", sw.bytes,
+			"method", c.Request.Method,
+			"path", c.Request.URL.Path,
+			"status", c.Writer.Status(),
+			"body_size", c.Writer.Size(),
 			"latency_ms", float64(time.Since(start).Microseconds())/1000.0,
-			"client_ip", clientIP(r),
+			"client_ip", clientIP(c.Request),
 		)
-	})
+	}
 }

@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"database/sql"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -12,7 +11,11 @@ import (
 	"syscall"
 	"time"
 
-	_ "github.com/go-sql-driver/mysql"
+	"gorm.io/driver/mysql"
+	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
+
+	"observability/logs/query"
 	"observability/logs/router"
 	"observability/logs/telemetry"
 )
@@ -20,42 +23,46 @@ import (
 func main() {
 	addr := envOr("ADDR", ":8080")
 	endpoint := envOr("OTEL_LOG_ENDPOINT", "localhost:14318")
-	dsn := fmt.Sprintf("root:%s@tcp(%s)/logstudy?parseTime=true&charset=utf8mb4",
+	dsn := fmt.Sprintf("root:%s@tcp(%s)/logstudy?parseTime=true&charset=utf8mb4&loc=Local&clientFoundRows=true",
 		envOr("DB_PASSWORD", "rootpass"), envOr("DB_ADDR", "127.0.0.1:3308"))
 
-	handler, provider, err := telemetry.NewSlogHandler(context.Background(), endpoint)
+	h, provider, err := telemetry.NewSlogHandler(context.Background(), endpoint)
 	if err != nil {
-		slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelInfo})))
+		slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 		slog.Error("init otlp log failed", "err", err.Error())
 		os.Exit(1)
 	}
-	slog.SetDefault(slog.New(handler))
+	slog.SetDefault(slog.New(h))
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
-		if err := provider.Shutdown(ctx); err != nil {
-			slog.Error("shutdown otlp log provider failed", "err", err.Error())
-		}
+		_ = provider.Shutdown(ctx)
 	}()
 
-	db, err := sql.Open("mysql", dsn)
+	// GORM 自带日志走标准库 log，这里静音；业务日志由 slog 走 OTLP。
+	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{Logger: gormlogger.Default.LogMode(gormlogger.Silent)})
 	if err != nil {
 		slog.Error("open db failed", "err", err.Error())
 		os.Exit(1)
 	}
-	defer db.Close()
-	db.SetMaxOpenConns(10)
-	db.SetMaxIdleConns(5)
+	sqlDB, err := db.DB()
+	if err != nil {
+		slog.Error("get sql db failed", "err", err.Error())
+		os.Exit(1)
+	}
+	defer sqlDB.Close()
+	sqlDB.SetMaxOpenConns(10)
+	sqlDB.SetMaxIdleConns(5)
 
-	srv := &http.Server{Addr: addr, Handler: router.New(db)}
+	// 表由 initdb SQL 预先建好，这里只用 GORM Gen 生成的统一查询层。
+	q := query.Use(db)
+	srv := &http.Server{Addr: addr, Handler: router.New(q)}
 	errCh := make(chan error, 1)
 	go func() {
 		slog.Info("server starting", "addr", addr)
 		errCh <- srv.ListenAndServe()
 	}()
 
-	// 收到 Ctrl+C / SIGTERM 时先停 HTTP，再 Shutdown OTel provider，
-	// 确保 BatchProcessor 里还没发出的日志被 flush 到 Alloy。
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, os.Interrupt, syscall.SIGTERM)
 	select {
