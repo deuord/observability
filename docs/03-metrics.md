@@ -181,6 +181,8 @@ compose 里 Grafana 挂载这两个文件：
 
 每个 panel 用 `"datasource": {"type": "prometheus", "uid": "prometheus"}` 绑定数据源，PromQL 按 `job="logstudy/order-api"` 过滤（见下一节解释）。
 
+Tempo 面板要注意 Grafana 11.5 的支持范围：看板里的 Tempo panel 只能用 `queryType: "traceId"` 按指定 trace ID 展示瀑布图，不支持 `search` / `traceqlSearch`（后端会报 `backend TraceQL search queries are not supported`）。所以这里配了一个 textbox 变量 `${trace_id}`，既可粘贴任意 Trace ID，也可从 Loki 日志面板的 `TraceID` derivedField 直接跳过来；想按条件搜索链路请去 Explore → 选 Tempo → Query type `Search`。
+
 ### 第 6 步：应用环境变量与端口错开
 
 `main.go` 增加 `OTEL_METRIC_ENDPOINT`（默认 `localhost:34318`），`defer metricProvider.Shutdown(ctx)`。compose 端口全部错开：DB 3310、Loki 3102、Tempo 3202、Prometheus 9090、Alloy 34317/34318、Grafana 3002；应用基地址 `http://127.0.0.1:8082`。
@@ -303,6 +305,7 @@ go_goroutine_count{job="logstudy/order-api"}
 | 用 `{service_name="order-api"}` 查指标为空 | OTLP→Prometheus 把 `service.name`/`namespace` 映射成 `job`，没有 `service_name` 标签 | 改用 `job="logstudy/order-api"`，或查 `target_info` |
 | 刚跑完 smoke，`rate(...)` 全是 0 | PeriodicReader 默认 60s 才推一次 | 等 60~90s 再查，或把 `WithInterval` 调小 |
 | Grafana 看板没出现 | dashboard provider 路径/挂载不对，或 JSON 格式错误 | 查容器日志 `docker logs metrics-grafana-1`，核对 `grafana-dashboards.yaml` 的 `path` |
+| Tempo 面板空白 / 报 `unsupported query type: search` | Grafana 11.5 的 Tempo 后端插件不支持看板里的 `search` / `traceqlSearch` 查询 | 改用 `queryType: "traceId"` + textbox 变量 `${trace_id}`；按条件搜链路去 Explore 的 `Search` |
 | `alloy fmt` 后容器找不到配置文件 | 原子写替换 bind mount 的 inode | `docker compose up -d --force-recreate alloy` |
 | Python 脚本请求 `localhost:8082` 返回 502 空响应 | macOS 系统代理拦截 localhost | 用 `127.0.0.1:8082`，或把 `localhost` 加入 `NO_PROXY`；`curl` 不受影响 |
 | 指标基数暴涨 | 把高基数值（user_id、trace_id、具体 URL）做成标签 | 只用 `http_route` 模板；自定义指标避免高基数标签 |

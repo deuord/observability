@@ -12,6 +12,21 @@
     "from": "now-15m",
     "to": "now"
   },
+  "templating": {
+    "list": [
+      {
+        "name": "trace_id",
+        "label": "Trace ID（可从 Loki 日志点 TraceID 获取）",
+        "type": "textbox",
+        "hide": 0,
+        "skipUrlSync": false,
+        "current": {
+          "text": "a079e33179d8c65a6c18a16d82e3ca8",
+          "value": "a079e33179d8c65a6c18a16d82e3ca8"
+        }
+      }
+    ]
+  },
   "panels": [
     {
       "id": 1,
@@ -196,7 +211,7 @@
     {
       "id": 7,
       "type": "traces",
-      "title": "Tempo 链路（可跳 Loki）",
+      "title": "Tempo 链路（按 Trace ID 查看，可跳 Loki）",
       "gridPos": {
         "h": 8,
         "w": 12,
@@ -209,8 +224,8 @@
       },
       "targets": [
         {
-          "query": "",
-          "queryType": "search"
+          "query": "${trace_id}",
+          "queryType": "traceId"
         }
       ],
       "options": {}
