@@ -1,0 +1,50 @@
+apiVersion: 1
+
+# metrics 阶段的三条数据源：Prometheus 查指标，Loki ↔ Tempo 做日志/链路双向跳转：
+#   Loki  derivedFields  : 日志的 trace_id → Tempo 的某个 Trace
+#   Tempo tracesToLogsV2 : Trace 的某个 span → Loki 里同一 trace_id 的日志
+datasources:
+  - name: Loki
+    uid: loki
+    type: loki
+    access: proxy
+    url: http://loki:3100
+    isDefault: true
+    editable: true
+    jsonData:
+      maxLines: 1000
+      derivedFields:
+        # 应用通过 slog 把 trace_id 作为日志属性发送，Alloy→Loki 原生 OTLP 落到 Structured Metadata。
+        # matcherType: label 会同时匹配标签和 Structured Metadata，所以不用在日志行里正则找。
+        - name: TraceID
+          matcherType: label
+          matcherRegex: trace_id
+          url: '$${__value.raw}'
+          datasourceUid: tempo
+
+  - name: Tempo
+    uid: tempo
+    type: tempo
+    access: proxy
+    url: http://tempo:3200
+    editable: true
+    jsonData:
+      tracesToLogsV2:
+        datasourceUid: loki
+        spanStartTimeShift: '-5m'
+        spanEndTimeShift: '5m'
+        # filterByTraceID 会在 Loki 查询里追加 trace_id="..." 过滤（Structured Metadata 字段）。
+        # 不按 span_id 过滤：一条请求只在 root span 上绑了外层的 trace_id/span_id，子 span 的 id 不同。
+        filterByTraceID: true
+        filterBySpanID: false
+        customQuery: false
+        tags:
+          - key: service.name
+            value: service_name
+
+  - name: Prometheus
+    uid: prometheus
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    editable: true

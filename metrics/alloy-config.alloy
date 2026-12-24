@@ -1,0 +1,73 @@
+logging {
+	level = "info"
+}
+
+// metrics 阶段 = traces 阶段 + 指标：同一份应用同时产出日志、链路和指标。
+// Alloy 作为唯一 OTLP 入口（容器内 4317/4318，宿主机 34317/34318）：
+//   traces  → Tempo
+//   logs    → Loki 原生 OTLP 端点
+//   metrics → Prometheus 远端写入（Remote Write）
+otelcol.receiver.otlp "default" {
+	grpc {
+		endpoint = "0.0.0.0:4317"
+	}
+
+	http {
+		endpoint = "0.0.0.0:4318"
+	}
+
+	output {
+		traces  = [otelcol.processor.batch.default.input]
+		logs    = [otelcol.processor.batch.default.input]
+		metrics = [otelcol.processor.batch.default.input]
+	}
+}
+
+otelcol.processor.batch "default" {
+	timeout         = "5s"
+	send_batch_size = 100
+
+	output {
+		traces  = [otelcol.exporter.otlp.default.input]
+		logs    = [otelcol.exporter.otlphttp.default.input]
+		metrics = [otelcol.exporter.prometheus.default.input]
+	}
+}
+
+// Loki 3.0+ 原生 OTLP：otlphttp 会在 client.endpoint 后自动追加 /v1/logs。
+// LogLine 直接是 OTel Body（如 http.access），其余属性进 Structured Metadata。
+otelcol.exporter.otlphttp "default" {
+	client {
+		endpoint = "http://loki:3100/otlp"
+	}
+}
+
+// Tempo 接收明文 gRPC；otelcol.exporter.otlp 默认开 TLS，必须显式 insecure = true。
+otelcol.exporter.otlp "default" {
+	client {
+		endpoint = "tempo:4317"
+
+		tls {
+			insecure = true
+		}
+	}
+}
+
+// 把 OTLP 指标转成 Prometheus 指标格式，交给 remote_write 推送。
+otelcol.exporter.prometheus "default" {
+	forward_to = [prometheus.remote_write.default.receiver]
+}
+
+prometheus.remote_write "default" {
+	endpoint {
+		url = "http://prometheus:9090/api/v1/write"
+	}
+}
+
+// 顺便采集 Alloy 自身指标，便于观察 collector 的健康状态。
+prometheus.exporter.self "alloy" { }
+
+prometheus.scrape "alloy" {
+	targets    = prometheus.exporter.self.alloy.targets
+	forward_to = [prometheus.remote_write.default.receiver]
+}

@@ -150,6 +150,6 @@ Loki 里的日志行 Body 是纯消息文本（`http.access` 等），severity/t
 
 ## 当前边界
 
-- 这是 L + T 阶段；Metrics（RED 指标、告警）留给 `metrics/` 阶段继续叠加。
+- 这是 L + T 阶段；Metrics（RED 指标、Prometheus）已在 [metrics/](../metrics/README.md) 阶段继续叠加。
 - 链路仅有 HTTP 与 DB 自动埋点，没有手写业务子 span；追踪 `AlwaysSample` 全采，仅学习用。
 - `logs/` 作为第一阶段快照仍是随机 trace_id 的日志版；`traces/` 是复制后演进，Business CRUD 规则两阶段一致，但不要反向把 Tempo/Tracing 回写进 logs。

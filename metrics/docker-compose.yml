@@ -1,0 +1,90 @@
+services:
+  db:
+    image: mysql:8.4.2
+    environment:
+      TZ: Asia/Shanghai
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-rootpass}
+      MYSQL_DATABASE: logstudy
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost"]
+      interval: 5s
+      timeout: 1s
+      retries: 10
+    ports:
+      # 避开 logs(3308)、traces(3309)，三个阶段可以同时启动对照
+      - "3310:3306"
+    volumes:
+      - ./mysql_data:/var/lib/mysql
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+
+  loki:
+    image: grafana/loki:3.7.9
+    command: -config.file=/etc/loki/local-config.yaml
+    ports:
+      # 容器内仍是 3100；宿主机 3102 避开 logs 的 3100 和 traces 的 3101
+      - "3102:3100"
+    volumes:
+      - ./loki-config.yaml:/etc/loki/local-config.yaml:ro
+      - loki-data:/loki
+
+  tempo:
+    image: grafana/tempo:3.1.1
+    command: -config.file=/etc/tempo/config.yaml
+    ports:
+      # 容器内 3200；宿主机 3202 避开本机 env-tempo-1 的 3200 和 traces 的 3201
+      - "3202:3200"
+    volumes:
+      - ./tempo-config.yaml:/etc/tempo/config.yaml:ro
+      - tempo-data:/var/tempo
+
+  prometheus:
+    image: prom/prometheus:v3.5.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # 允许 Alloy 通过 /api/v1/write 推送 OTLP→Prometheus 转换后的指标
+      - --web.enable-remote-write-receiver
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+
+  alloy:
+    image: grafana/alloy:v1.23.0
+    command: run /etc/alloy/config.alloy
+    ports:
+      # 宿主机端口避开 logs(14317/14318)、traces(24317/24318) 和本机占用的 4317/4318
+      - "34317:4317"
+      - "34318:4318"
+    volumes:
+      - ./alloy-config.alloy:/etc/alloy/config.alloy:ro
+    depends_on:
+      - loki
+      - tempo
+      - prometheus
+
+  grafana:
+    image: grafana/grafana:11.5.1
+    ports:
+      # 避开 logs 的 3000 与 traces 的 3001
+      - "3002:3000"
+    environment:
+      GF_SECURITY_ADMIN_USER: admin
+      GF_SECURITY_ADMIN_PASSWORD: admin
+      GF_USERS_ALLOW_SIGN_UP: "false"
+    volumes:
+      - ./grafana-datasources.yaml:/etc/grafana/provisioning/datasources/datasources.yaml:ro
+      - ./grafana-dashboards.yaml:/etc/grafana/provisioning/dashboards/dashboards.yaml:ro
+      - ./grafana-dashboard.json:/etc/grafana/provisioning/dashboards/order-api-overview.json:ro
+      - grafana-data:/var/lib/grafana
+    depends_on:
+      - loki
+      - tempo
+      - prometheus
+
+volumes:
+  loki-data:
+  tempo-data:
+  prometheus-data:
+  grafana-data:
