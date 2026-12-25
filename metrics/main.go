@@ -14,7 +14,6 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
-	gormlogger "gorm.io/gorm/logger"
 	otelgorm "gorm.io/plugin/opentelemetry/tracing"
 
 	"observability/metrics/query"
@@ -65,8 +64,10 @@ func main() {
 		_ = metricProvider.Shutdown(ctx)
 	}()
 
-	// GORM 自带日志走标准库 log，这里静音；业务日志由 slog 走 OTLP。
-	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{Logger: gormlogger.Default.LogMode(gormlogger.Silent)})
+	// GORM 默认 logger 用标准库 log 写 stdout，绕过 slog 的 Handler；这里改用
+	// telemetry.NewGormLogger()（基于 gormlogger.NewSlogLogger）：只记 Warn 及以上的
+	// 慢 SQL / SQL 错误，并取请求 ctx 里的 slog logger，同样双写 stdout JSON + OTLP。
+	db, err := gorm.Open(mysql.Open(dsn), &gorm.Config{Logger: telemetry.NewGormLogger()})
 	if err != nil {
 		slog.Error("open db failed", "err", err.Error())
 		os.Exit(1)

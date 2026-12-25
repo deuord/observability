@@ -133,7 +133,7 @@ Grafana → Explore → 数据源选 Loki：
 - `loki-config.yaml`：`limits_config.allow_structured_metadata: true`，7 天保留期（`limits_config.retention_period: 168h` + `compactor.retention_enabled: true` 两处一起生效）。
 - `alloy-config.alloy`：`otelcol.receiver.otlp → otelcol.processor.batch → otelcol.exporter.otlphttp`，client.endpoint 填 `http://loki:3100/otlp`（otlphttp 自动拼 `/v1/logs`，不要另设 `logs_endpoint`）。
 - 宿主机 OTLP 端口用 14317/14318，避开本机其他项目占用的 4317/4318。
-- GORM 日志级别设为 Silent，避免 GORM 自带标准库日志绕过 slog/OTLP；业务日志全部由 slog 发出。
+- GORM 默认 logger 用标准库 log 写 stdout，绕过 slog/OTLP；这里用 `telemetry.NewGormLogger()` 的 slog 适配器（内部是 `gormlogger.NewSlogLogger`），只记 Warn 及以上的慢 SQL / SQL 错误，并从请求 ctx 取带 `trace_id`/`request_id` 的 slog logger，与业务日志走同一个 stdout JSON + OTLP Handler。
 
 ## 冒烟测试
 

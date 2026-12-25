@@ -50,7 +50,7 @@ OTel Go 的官方文档同样两种都演示：
 
 | 方式 | 模块 | 关键代码 | 好处 | 代价 |
 | --- | --- | --- | --- | --- |
-| 1 / 3 全局注册 | logs | `main.go`：`otel.SetLoggerProvider(provider)`；`telemetry/log.go`：`otelslog.NewHandler("logstudy")` 不传 `WithLoggerProvider`，otelslog 内部调 `otel.GetLoggerProvider()` 取到它 | 样板最少；调用方无感 | 进程里只有一个全局 LoggerProvider；测试共享全局会互相污染；依赖藏在全局里，看 handler 签名看不出来 |
+| 1 / 3 全局注册 | logs | `main.go`：`otel.SetLoggerProvider(provider)`；`telemetry/log.go`：`otelslog.NewHandler("logstudy")` 不传 `WithLoggerProvider`，otelslog 内部调 `otel.GetLoggerProvider()` 取到它 | 样板最少；调用方无感 | 全局默认只有一份，所有消费者共用；测试共享全局，改了不恢复就会互相影响（可用 t.Cleanup 恢复）；依赖藏在全局里，看 handler 签名看不出来 |
 | 2 / 3 构造器逐参注入 | traces | `main.go`：`router.New(q, tracerProvider)`、`otelgorm.WithTracerProvider(tracerProvider)`；`router/router.go`：`New(q *query.Query, tracerProvider trace.TracerProvider)` → `otelgin.WithTracerProvider(tracerProvider)` | 依赖在签名上可见；可注入替身；可多实例 | 依赖变多就要改签名和所有调用点 |
 | 3 / 3 Provider 聚合结构 | metrics | `telemetry/providers.go`：`type Providers struct { Tracer trace.TracerProvider; Meter metric.MeterProvider }`；`main.go`：`telemetry.Providers{Tracer: tracerProvider, Meter: metricProvider}` → `router.New(q, providers)`；router 用 `providers.Tracer` / `providers.Meter` 传给 otelgin | 调用签名稳定；同类依赖集中 | 多一层本项目自定义的 struct（不是 OTel API）；字段是否为 nil 要自己保证 |
 
