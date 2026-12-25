@@ -5,7 +5,6 @@ import (
 	"fmt"
 
 	"go.opentelemetry.io/contrib/instrumentation/runtime"
-	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
 	"go.opentelemetry.io/otel/sdk/metric"
@@ -13,8 +12,8 @@ import (
 )
 
 // NewMeterProvider 建立 OTLP HTTP 指标 exporter 与 PeriodicReader，
-// 并通过全局 MeterProvider 让 otelgin 自动产出 HTTP RED 指标；
-// runtime.Start 再注册 Go 运行时指标（goroutine、内存、GC 等）。
+// 并启动显式使用该 provider 的 Go 运行时指标（goroutine、内存、GC 等）；
+// 返回的 provider 由调用方显式传给 otelgin，自动产出 HTTP RED 指标。
 // endpoint 格式为 host:port（不含 http://），例如 localhost:34318。
 // 调用方退出前需调用 provider.Shutdown(ctx) 以 flush 最后一批指标。
 func NewMeterProvider(ctx context.Context, endpoint string) (*metric.MeterProvider, error) {
@@ -34,7 +33,6 @@ func NewMeterProvider(ctx context.Context, endpoint string) (*metric.MeterProvid
 			attribute.String("deployment.environment.name", "local"),
 		)),
 	)
-	otel.SetMeterProvider(provider)
 	if err := runtime.Start(runtime.WithMeterProvider(provider)); err != nil {
 		return nil, fmt.Errorf("start runtime metrics: %w", err)
 	}

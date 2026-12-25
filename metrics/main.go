@@ -92,7 +92,10 @@ func main() {
 
 	// 表由 initdb SQL 预先建好，这里只用 GORM Gen 生成的统一查询层。
 	q := query.Use(db)
-	srv := &http.Server{Addr: addr, Handler: router.New(q)}
+	// 装配方式 3 / 3：Provider 聚合结构。
+	// 把两个 provider 收进 telemetry.Providers，router.New 的签名就不会越加越长。
+	providers := telemetry.Providers{Tracer: tracerProvider, Meter: metricProvider}
+	srv := &http.Server{Addr: addr, Handler: router.New(q, providers)}
 	errCh := make(chan error, 1)
 	go func() {
 		slog.Info("server starting", "addr", addr)

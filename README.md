@@ -10,6 +10,8 @@
 
 > **以后自己写项目怎么搭？** 看 [docs/README.md](docs/README.md)：按 L → L+T → L+T+M 各有一份「从零搭建 + 配置逐项解释 + 验收清单 + 按需修改」的可复用指南。
 
+> **Provider 到底该显式传还是设全局？** 看 [docs/04-provider-wiring.md](docs/04-provider-wiring.md)：OTel 规范对三个信号一视同仁，本仓库用 logs / traces / metrics 三个模块并排演示三种装配方式。
+
 ## 为什么放一个仓库
 
 - 三个阶段共享同一套基础组件：Grafana、Alloy / OTel Collector、OTLP 接入、Docker 网络和端口规划；一个仓库能统一版本和文档。

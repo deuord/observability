@@ -2,7 +2,9 @@
 
 `metrics/` 是 `traces/` 的累积演进版：**同一套 Gin + GORM Gen + MySQL 四表 CRUD 应用、同一套 Loki + Tempo + Grafana 栈**，在此基础上叠加 OpenTelemetry Metrics SDK 与 Prometheus——
 
-- `otelgin` 在设置 MeterProvider 后自动产出 HTTP 服务端 RED 指标（`http.server.request.duration`、`http.server.request.body.size`、`http.server.response.body.size`）；
+- `otelgin` 从 `router.New` 收到的 `telemetry.Providers.Meter` 显式拿到 MeterProvider 后，自动产出 HTTP 服务端 RED 指标（`http.server.request.duration`、`http.server.request.body.size`、`http.server.response.body.size`）；
+**Provider 装配方式：Providers 聚合结构（3 / 3）**——`telemetry.Providers{Tracer, Meter}` 由 main 填好、`router.New(q, providers)` 接收，再分别传给 otelgin 的 WithTracerProvider / WithMeterProvider。三种方式对照见 [docs/04-provider-wiring.md](../docs/04-provider-wiring.md)。
+
 - `go.opentelemetry.io/contrib/instrumentation/runtime` 的 `runtime.Start()` 自动产出 Go 运行时指标（goroutine、内存、GC、调度等）；
 - Alloy 一个 OTLP 入口同时收 logs / traces / metrics：logs 给 Loki、traces 给 Tempo、metrics 经 `otelcol.exporter.prometheus` 转给 Prometheus Remote Write；
 - Grafana 预置 `Order API · 三支柱总览（L+T+M）` 看板：请求速率 / 5xx 错误率 / P95 延迟 / Go 运行时指标 + Loki 日志 + Tempo 链路，三支柱在一个页面里对照。
@@ -11,8 +13,8 @@
 
 | 层 | 变化 |
 | --- | --- |
-| 指标埋点 | 无自定义指标封装。新增 `telemetry/metric.go` 的 `NewMeterProvider`（OTLP HTTP exporter + PeriodicReader + CumulativeTemporality + resource），`main.go` 初始化并在退出时 Shutdown |
-| 自动 RED | `otelgin` v0.73.0 自动产出 HTTP 请求时长直方图与请求/响应体大小；`otelgin` 中间件已存在，无需改 router |
+| 指标埋点 | 无自定义指标封装。新增 `telemetry/metric.go` 的 `NewMeterProvider`（OTLP HTTP exporter + PeriodicReader + CumulativeTemporality + resource），`main.go` 初始化后放进 `telemetry.Providers` 传给 `router.New`，退出时 Shutdown |
+| 自动 RED | `otelgin` v0.73.0 自动产出 HTTP 请求时长直方图与请求/响应体大小；`router.New` 改收 `telemetry.Providers`（`Tracer` / `Meter` 两个字段），并给 otelgin 加 `otelgin.WithMeterProvider(providers.Meter)` |
 | 自动 Runtime | `runtime.Start(runtime.WithMeterProvider(provider))` 自动采集 Go 运行时指标 |
 | Alloy | OTLP receiver 的 `metrics` 输出 → batch → `otelcol.exporter.prometheus` → `prometheus.remote_write`；另加 `prometheus.exporter.self "alloy"` 采集 Alloy 自身指标 |
 | Prometheus | 新增 `prom/prometheus:v3.5.0`，启动参数 `--web.enable-remote-write-receiver`，配置 `prometheus.yml`（15s 自采） |
@@ -42,7 +44,7 @@ otel/metric SDK（otelgin RED + runtime.Start）───────┤
 main.go                   # 7 个环境变量直接读；初始化 Logger + Tracer + Meter Provider；GORM 挂 OTel 插件；HTTP server；优雅退出
 common/response.go        # 与 traces 相同的统一响应/分页结构与错误映射；handler 直接调用 Gin 的 c.ShouldBindJSON，路径/查询参数用 c.Param/c.Query 与 strconv
 handler/{handler,customer,product,order}.go  # 同样的四表 CRUD 接口；用 middleware.LoggerFrom 写请求级日志
-router/router.go          # gin.Recovery + otelgin.Middleware("order-api") + middleware.AccessLog；全部 REST 路由
+router/router.go          # gin.Recovery + otelgin.Middleware(..., 从 telemetry.Providers 取 Tracer / Meter) + middleware.AccessLog；全部 REST 路由
 middleware/accesslog.go   # 从真实 span 取 trace_id/span_id，写 X-Trace-ID/X-Request-ID 与 http.access
 model/*.gen.go            # GORM Gen 从 3310 库真实表生成的四实体（不要手改）
 query/*.gen.go            # GORM Gen 生成的类型安全查询层（不要手改）
@@ -50,6 +52,7 @@ cmd/gen/main.go           # go run ./cmd/gen 重新生成；默认 DSN 指向 33
 telemetry/log.go          # teeHandler：stdout JSON + 官方 otelslog 桥（与 traces 相同）
 telemetry/trace.go        # NewTracerProvider：OTLP HTTP exporter、BatchSpanProcessor、resource、AlwaysSample
 telemetry/metric.go       # NewMeterProvider：OTLP HTTP exporter、PeriodicReader、CumulativeTemporality、resource、runtime.Start
+telemetry/providers.go    # Providers 聚合结构：Tracer / Meter 两个 Provider 字段（装配方式 3 / 3）
 initdb/01_schema.sql      # 四张表 customers/products/orders/order_items
 initdb/02_seed.sql        # 3 个客户、5 个商品、2 个订单、3 条订单明细
 loki-config.yaml          # 7 天保留期、allow_structured_metadata
@@ -95,7 +98,7 @@ go run ./cmd/gen          # 默认连 127.0.0.1:3310/logstudy；可用 GEN_DSN �
 
 1. `telemetry/metric.go` 用 `otlpmetrichttp.New(WithEndpoint, WithInsecure, WithTemporalitySelector(metric.CumulativeTemporalitySelector))` 导出到 Alloy，PeriodicReader 默认每 60s 推送一次；学习项目用 Cumulative（累计）语义，方便 Prometheus rate 计算。
 2. `runtime.Start(runtime.WithMeterProvider(provider))` 自动注册 Go runtime 指标观测器，输出 `go.goroutine.count`、`go.memory.allocated`、`go.memory.used`、`go.gc.*` 等；这是 `go.opentelemetry.io/contrib/instrumentation/runtime` 提供的标准仪表，没有手写 gauge。
-3. `otelgin` 在全局 MeterProvider 就绪后自动产出 `http.server.request.duration`（直方图，等宽 bucket，秒）、`http.server.request.body.size` 与 `http.server.response.body.size`；标签含 `http.request.method`、`http.route`、`http.response.status_code`、`server.address`。
+3. `otelgin` 在显式收到 MeterProvider 后自动产出 `http.server.request.duration`（直方图，等宽 bucket，秒）、`http.server.request.body.size` 与 `http.server.response.body.size`；标签含 `http.request.method`、`http.route`、`http.response.status_code`、`server.address`。
 4. OTLP→Prometheus 转换（Alloy `otelcol.exporter.prometheus` + Prometheus Remote Write）把 `service.name` / `service.namespace` 映射成 `job="logstudy/order-api"`（附 `target_info`），**没有** `service_name` 标签；查询应用指标请用 `job="logstudy/order-api"`。Alloy 自身指标在 `job="integrations/self"`。
 5. `otelgorm` 仍保持 `WithoutMetrics()`：本阶段只做 HTTP RED + Go runtime 指标，DB 指标可按需要再打开。
 

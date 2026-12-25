@@ -7,8 +7,9 @@
 | [01 · 日志（L）](01-logs.md) | L | [logs/](../logs/README.md) | slog → OTLP → Alloy → Loki → Grafana；保留期、Structured Metadata、请求级日志 |
 | [02 · 链路（L+T）](02-traces.md) | L + T | [traces/](../traces/README.md) | OTel Traces + otelgin + GORM OTel + Tempo；日志⇄链路双向跳转与四个一致性等式 |
 | [03 · 指标（L+T+M）](03-metrics.md) | L + T + M | [metrics/](../metrics/README.md) | OTel Metrics + runtime + Prometheus Remote Write；RED 查询与三支柱看板 |
+| [04 · Provider 装配的三种方式](04-provider-wiring.md) | 跨阶段 | 三个模块 | TracerProvider / MeterProvider / LoggerProvider 的装配：全局注册、构造器逐参、Providers 聚合结构；澄清「按信号分工」的误传 |
 
-## 三份文档统一的阅读结构
+## 三份阶段文档统一的阅读结构（04 是跨阶段专题）
 
 每份文档都按同一套骨架组织，方便按需查：
 
@@ -24,7 +25,8 @@
 1. **选阶段**：只要日志看 [01](01-logs.md)；要跨调用排障看 [02](02-traces.md)；要 RED 与告警看 [03](03-metrics.md)。也可以直接按 L → L+T → L+T+M 顺序演进。
 2. **复制快照**：把对应的 `logs/`、`traces/` 或 `metrics/` 目录复制到新项目，按文档里的「移植到新项目的改造清单」逐项替换 module、端口、服务名、数据库与保留期。
 3. **先跑通验收清单再改业务**：确认 curl / Grafana 有数据后再动业务代码，避免排查时分不清是业务问题还是链路问题。
-4. **扩展时守住边界**：HTTP/DB 埋点、RED、runtime 都用官方自动埋点；只在标准埋点确实表达不了业务需求时才加少量自定义指标或 span，不要另造封装层。
+4. **想弄清 Provider 怎么传**：看 [04 · Provider 装配的三种方式](04-provider-wiring.md)。
+5. **扩展时守住边界**：HTTP/DB 埋点、RED、runtime 都用官方自动埋点；只在标准埋点确实表达不了业务需求时才加少量自定义指标或 span，不要另造封装层。
 
 ## 贯穿三个阶段的不变量
 

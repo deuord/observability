@@ -80,7 +80,10 @@ func main() {
 
 	// 表由 initdb SQL 预先建好，这里只用 GORM Gen 生成的统一查询层。
 	q := query.Use(db)
-	srv := &http.Server{Addr: addr, Handler: router.New(q)}
+	// 装配方式 2 / 3：构造器逐参显式注入。
+	// 同一个 tracerProvider 既传给 router.New（再交给 otelgin），
+	// 也传给上方 otelgorm 的 WithTracerProvider；全程不设置全局 provider。
+	srv := &http.Server{Addr: addr, Handler: router.New(q, tracerProvider)}
 	errCh := make(chan error, 1)
 	go func() {
 		slog.Info("server starting", "addr", addr)

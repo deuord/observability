@@ -4,6 +4,8 @@
 
 链路：`Gin → GORM Gen / MySQL`；日志：`slog → teeHandler（stdout JSON + 官方 otelslog 桥）→ OTLP localhost:14318 → Alloy → Loki /otlp/v1/logs → Grafana`
 
+**Provider 装配方式：全局注册（1 / 3）**——`main.go` 里 `otel.SetLoggerProvider(provider)`，`otelslog.NewHandler("logstudy")` 不传 `WithLoggerProvider`，走 `otel.GetLoggerProvider()`。三种方式对照见 [docs/04-provider-wiring.md](../docs/04-provider-wiring.md)。
+
 ## 目录结构
 
 ```text
@@ -19,7 +21,7 @@ middleware/accesslog.go   # 请求级 logger（随机 trace_id + request_id）�
 model/*.gen.go            # GORM Gen 根据真实表生成的四个实体（不要手改）
 query/*.gen.go            # GORM Gen 生成的类型安全查询层（不要手改）
 cmd/gen/main.go           # 运行 go run ./cmd/gen 重新生成 model/ 与 query/
-telemetry/log.go          # teeHandler：stdout JSON + 官方 otelslog 桥
+telemetry/log.go          # NewLoggerProvider（exporter + BatchProcessor + resource）与 NewSlogHandler（teeHandler：stdout JSON + otelslog 桥，不传 WithLoggerProvider，走全局）
 initdb/01_schema.sql      # 建 customers/products/orders/order_items 四张表（utf8mb4）
 initdb/02_seed.sql        # 3 个客户、5 个商品、2 个订单、3 条订单明细
 loki-config.yaml          # tsdb/v13、filesystem、7 天保留期、allow_structured_metadata

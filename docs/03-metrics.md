@@ -20,7 +20,7 @@
 日志能看单条请求，链路能看单次调用，但「过去 5 分钟有多少请求、错误率多少、P95 延迟多少、内存是不是在涨」需要时间聚合——这就是指标。
 本阶段得到两类标准指标：
 
-- **RED（Rate / Errors / Duration）**：`otelgin` 在全局 MeterProvider 就绪后自动产出 `http.server.request.duration`（直方图）、`http.server.request.body.size`、`http.server.response.body.size`；
+- **RED（Rate / Errors / Duration）**：`otelgin` 通过 `router.New` 收到的 `telemetry.Providers.Meter` 显式拿到 MeterProvider 后，自动产出 `http.server.request.duration`（直方图）、`http.server.request.body.size`、`http.server.response.body.size`；
 - **Go runtime**：`go.opentelemetry.io/contrib/instrumentation/runtime` 的 `runtime.Start()` 自动产出 goroutine、内存、GC、调度等指标。
 
 三支柱最终在同一个 Grafana 页面对照：指标发现「某路由 5xx 升高」→ 按 `service_name` 跳 Loki 日志找报错 → 按 `trace_id` 跳 Tempo 看具体 SQL/调用。
@@ -45,8 +45,8 @@ Go 应用
 
 | 组件 | 只负责什么 | 不负责什么 |
 | --- | --- | --- |
-| `telemetry/metric.go` | 建 MeterProvider（OTLP HTTP + PeriodicReader + Cumulative + resource），设全局，启动 runtime.Start | 不定义任何 Counter/Histogram 封装 |
-| `otelgin` | 全局 MeterProvider 就绪后自动记录 HTTP RED 指标 | 不写业务指标 |
+| `telemetry/metric.go` + `telemetry/providers.go` | 建 MeterProvider（OTLP HTTP + PeriodicReader + Cumulative + resource），启动 runtime.Start；把 Tracer/Meter 打进 `telemetry.Providers` 结构体交给 router.New | 不定义任何 Counter/Histogram 封装 |
+| `otelgin` | 使用显式传入的 MeterProvider 自动记录 HTTP RED 指标 | 不写业务指标 |
 | `runtime.Start` | 自动注册 Go runtime 观测器 | 不替代 Prometheus node_exporter（主机指标另配） |
 | Alloy | 一个 OTLP 入口收 logs/traces/metrics，分别转发；把 OTLP 指标转成 Prometheus 格式 | 不做指标聚合或告警 |
 | Prometheus | 接收 Remote Write、存储时序数据、提供 PromQL | 不从应用直接抓取（本方案是推模式） |
@@ -142,11 +142,11 @@ provider := metric.NewMeterProvider(
         attribute.String("deployment.environment.name", "local"),
     )),
 )
-otel.SetMeterProvider(provider)
+// provider 放进 telemetry.Providers，由 main 传给 router.New → otelgin（不设全局）
 if err := runtime.Start(runtime.WithMeterProvider(provider)); err != nil { ... }
 ```
 
-**没有这一步，`otelgin` 不会产出任何 HTTP 指标**——otelgin 的仪表是在全局 MeterProvider 被设置后注册的，所以 MeterProvider 必须在 router 构造之前初始化（见 [metrics/main.go](../metrics/main.go)）。
+**没有把 `telemetry.Providers.Meter` 传给 otelgin，`otelgin` 不会产出任何 HTTP 指标**——`router.New(q, providers)` 接收 `telemetry.Providers`，再通过 `otelgin.WithMeterProvider(providers.Meter)` 传给中间件（见 [metrics/router/router.go](../metrics/router/router.go)）。MeterProvider 必须在 router 构造之前初始化（见 [metrics/main.go](../metrics/main.go)）。本模块用的是**装配方式 3 / 3：`telemetry.Providers` 聚合结构**，对照见 [04 · Provider 装配的三种方式](04-provider-wiring.md)。
 
 `resource` 属性仍与 `telemetry/log.go`、`telemetry/trace.go` 完全一致。
 
@@ -196,7 +196,7 @@ Tempo 面板要注意 Grafana 11.5 的支持范围：看板里的 Tempo panel �
 | `otlpmetrichttp.WithEndpoint/WithInsecure` | OTLP HTTP 指标目标 | 宿主机跑应用写 `localhost:34318`；进 compose 改 `alloy:4318` |
 | `WithTemporalitySelector(CumulativeTemporalitySelector)` | 累计时序（counter 不重置） | Prometheus 的 `rate()` 要求累计语义；Delta 语义会导致 rate 失真 |
 | `metric.NewPeriodicReader(exporter)` | 周期推送 | 默认 60s 推一次；想更快看到指标可传 `metric.WithInterval(15*time.Second)` |
-| `otel.SetMeterProvider(provider)` | 设全局 MeterProvider | 必须在 router 构造前调用，otelgin 才会挂上 HTTP 仪表 |
+| `otelgin.WithMeterProvider(providers.Meter)` | 把 MeterProvider 显式交给 otelgin | 在 `router.New(q, providers)` 中从 `telemetry.Providers` 取出传给 `otelgin.Middleware(...)`；不用设全局 |
 | `runtime.Start(runtime.WithMeterProvider(provider))` | 启动 Go runtime 观测器 | 自动产出 `go.goroutine.count`、`go.memory.allocated` 等；不需要手写 gauge |
 | `defer metricProvider.Shutdown(ctx)` | 退出前 flush 最后一批 | 不写会丢最后一个周期内的指标 |
 | `otelgorm.WithoutMetrics()` | DB 插件仍不开指标 | 本阶段只做 HTTP RED + runtime；要 DB 指标时删掉该选项 |
@@ -286,7 +286,7 @@ go_goroutine_count{job="logstudy/order-api"}
 | --- | --- | --- |
 | 换服务名 / 多服务 | `telemetry/{log,trace,metric}.go` 的 resource 属性、`otelgin.Middleware(...)` | 三个 Provider 一致；`job` 自动变成 `"namespace/name"`，看板 PromQL 同步改 |
 | 指标更快可见 | `metric.NewPeriodicReader(exporter, metric.WithInterval(15*time.Second))` | 高频推送增加网络与存储，生产一般 30~60s |
-| 加业务指标 | 直接用全局 `otel.Meter("服务名")` 建 `Int64Counter`/`Float64Histogram` | 只在标准 RED 无法表达业务含义时加；标签基数要可控，**绝不要把 user_id / trace_id 当指标标签** |
+| 加业务指标 | 把 `telemetry.Providers`（或其中的 `Meter`）传进业务组件，用 `providers.Meter.Meter("服务名")` 建 `Int64Counter`/`Float64Histogram` | 只在标准 RED 无法表达业务含义时加；标签基数要可控，**绝不要把 user_id / trace_id 当指标标签** |
 | 打开 DB 指标 | 去掉 `otelgorm.WithoutMetrics()` | 会产生 DB client duration 等指标，注意基数与敏感 SQL |
 | 配告警 | Prometheus `rule_files` + Alertmanager，`alerting.rule_files` / `alertmanagers` | 容器里写服务名（如 `http://alertmanager:9093`），别写 localhost；规则里用 `job` 过滤 |
 | 配 SLO / 错误预算 | 基于上面 RED PromQL 写 recording rules | 按 `http_route` 分组时确认路由是模板（`/api/orders/:id`）而非具体 ID，否则基数爆炸 |
@@ -300,7 +300,7 @@ go_goroutine_count{job="logstudy/order-api"}
 | 现象 | 原因 | 解法 |
 | --- | --- | --- |
 | `go get` 一次装多个包报 `... found, but does not contain package ...` | Go module 解析顺序问题 | 逐条 `go get`，最后 `go mod tidy` |
-| Prometheus 里没有任何 `http_server_*` 指标 | MeterProvider 初始化晚于 `router.New`；或 Alloy 没把 metrics 接到 prometheus exporter | 确保 `NewMeterProvider` 在 router 前；核对 `alloy-config.alloy` 三处 output |
+| Prometheus 里没有任何 `http_server_*` 指标 | 没把 MeterProvider 放进 `telemetry.Providers` 传给 `router.New` / `otelgin.WithMeterProvider`；或 Alloy 没把 metrics 接到 prometheus exporter | 确保 `NewMeterProvider` 已先完成，并把 `providers.Meter` 传入（`telemetry.Providers{Tracer: tracerProvider, Meter: metricProvider}`）；核对 `alloy-config.alloy` 三处 output |
 | Alloy 推指标 404 | Prometheus 没开 Remote Write 接收 | 启动参数加 `--web.enable-remote-write-receiver` |
 | 用 `{service_name="order-api"}` 查指标为空 | OTLP→Prometheus 把 `service.name`/`namespace` 映射成 `job`，没有 `service_name` 标签 | 改用 `job="logstudy/order-api"`，或查 `target_info` |
 | 刚跑完 smoke，`rate(...)` 全是 0 | PeriodicReader 默认 60s 才推一次 | 等 60~90s 再查，或把 `WithInterval` 调小 |

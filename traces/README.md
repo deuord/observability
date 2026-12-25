@@ -2,10 +2,12 @@
 
 `traces/` 是 `logs/` 的累积演进版：**同一套 Gin + GORM Gen + MySQL 四表 CRUD 应用、同一套日志栈**，在此基础上叠加 OpenTelemetry Traces、Tempo 和自动埋点——
 
-- HTTP 入口不再手写 span，`otelgin.Middleware("order-api")` 自动为每个请求建 HTTP server span；
+- HTTP 入口不再手写 span，`router.New(q, tracerProvider)` 把 TracerProvider 显式传给 `otelgin.Middleware("order-api", otelgin.WithTracerProvider(tracerProvider))`，自动为每个请求建 HTTP server span；
 - DB 访问不再手写 span，GORM OTel 插件自动为每条 ORM 查询建 DB client span；
 - 请求中间件从 OTel span context 取真实 `trace_id`/`span_id`，响应头 `X-Trace-ID`、stdout JSON 日志、Loki 日志、Tempo 链路四者一致；
 - Alloy 一个 OTLP 入口同时收日志和链路，分别转给 Loki 与 Tempo；Grafana 里日志 ⇄ 链路双向跳转。
+
+**Provider 装配方式：构造器逐参显式注入（2 / 3）**——`main` 把 `tracerProvider` 传给 `router.New(q, tracerProvider)`，router 再交给 `otelgin.WithTracerProvider(tracerProvider)`；otelgorm 也用同一个显式 provider，全程不设全局。三种方式对照见 [docs/04-provider-wiring.md](../docs/04-provider-wiring.md)。
 
 ## 相比 logs 阶段多了什么
 
@@ -15,8 +17,8 @@
 | DB 埋点 | 新增 `gorm.io/plugin/opentelemetry` 的 `otelgorm` 插件，所有 GORM 查询自动建 DB CLIENT span，parent 是指当次请求的 HTTP span |
 | 手动 span | 无。`telemetry/trace.go` 只负责 `NewTracerProvider`（OTLP HTTP exporter + BatchSpanProcessor + resource + AlwaysSample），没有自定义 StartSpan/TracingMiddleware |
 | 日志关联 | `middleware/accesslog.go` 注册在 otelgin 之后，从 `trace.SpanContextFromContext` 读 TraceID/SpanID，绑定到请求级 slog logger（`trace_id`、`span_id`、`request_id`），handler 复用 `middleware.LoggerFrom` |
-| 中间件顺序 | `gin.Recovery() → otelgin.Middleware("order-api") → middleware.AccessLog()`，顺序必须保持：先有 span，日志才能拿到真实 trace_id |
-| Provider | main 初始化 LoggerProvider + TracerProvider，均注册到全局 OTel；退出时 HTTP Shutdown 后按 LIFO 先 Shutdown Tracer 再 Shutdown Logger |
+| 中间件顺序 | `gin.Recovery() → otelgin.Middleware("order-api", otelgin.WithTracerProvider(tracerProvider)) → middleware.AccessLog()`，顺序必须保持：先有 span，日志才能拿到真实 trace_id |
+| Provider | main 初始化 LoggerProvider + TracerProvider，分别显式传给 otelslog handler、otelgorm 和 router.New 的 otelgin（不设全局）；退出时 HTTP Shutdown 后按 LIFO 先 Shutdown Tracer 再 Shutdown Logger |
 | Alloy / 栈 | 复用 traces 的 Alloy（OTLP receiver 的 logs 给 Loki、traces 给 Tempo）；compose 含 MySQL + Loki + Tempo + Alloy + Grafana |
 | 端口 | 应用 8080→8081、Loki 3100→3101、MySQL 3308→3309、Grafana 3000→3001、Alloy 14317/14318→24317/24318；Tempo 宿主机 3201 |
 
@@ -41,7 +43,7 @@ otel/trace SDK（otelgin + GORM 插件自动埋点）─────────
 main.go                   # 6 个环境变量直接读；初始化 Logger + Tracer Provider；GORM 挂 OTel 插件；HTTP server；优雅退出
 common/response.go        # 与 logs 相同的统一响应/分页结构与错误映射；handler 直接调用 Gin 的 c.ShouldBindJSON，路径/查询参数用 c.Param/c.Query 与 strconv
 handler/{handler,customer,product,order}.go  # 同样的四表 CRUD 接口；用 middleware.LoggerFrom 写请求级日志
-router/router.go          # gin.Recovery + otelgin.Middleware("order-api") + middleware.AccessLog；全部 REST 路由
+router/router.go          # gin.Recovery + otelgin.Middleware("order-api", otelgin.WithTracerProvider(tracerProvider)) + middleware.AccessLog；全部 REST 路由
 middleware/accesslog.go   # 从真实 span 取 trace_id/span_id，写 X-Trace-ID/X-Request-ID 与 http.access
 model/*.gen.go            # GORM Gen 从 3309 库真实表生成的四实体（不要手改）
 query/*.gen.go            # GORM Gen 生成的类型安全查询层（不要手改）
@@ -90,7 +92,7 @@ go run ./cmd/gen          # 默认连 127.0.0.1:3309/logstudy；可用 GEN_DSN �
 
 ## 自动埋点说明（关键点）
 
-1. `router.New` 使用 `gin.New()`，中间件顺序为 `gin.Recovery()`、`otelgin.Middleware("order-api")`、`middleware.AccessLog()`；otelgin 建 HTTP server span 并把 span context 放进 `c.Request.Context()`。
+1. `router.New(q, tracerProvider)` 使用 `gin.New()`，中间件顺序为 `gin.Recovery()`、`otelgin.Middleware("order-api", otelgin.WithTracerProvider(tracerProvider))`、`middleware.AccessLog()`；otelgin 建 HTTP server span 并把 span context 放进 `c.Request.Context()`。
 2. `middleware.AccessLog` 在 c.Next() 前读取 `trace.SpanContextFromContext` 的 TraceID/SpanID，生成 `request_id`，创建 `slog.Default().With("trace_id", traceID, "span_id", spanID, "request_id", requestID)` 存入请求 context；handler 通过 `middleware.LoggerFrom(ctx)` 取同一个 logger。响应头 `X-Trace-ID` 为 32 位 hex，`X-Request-ID` 为 12 位 hex（随机生成）。
 3. `main.go` 用 GORM 创建连接后执行 `db.Use(otelgorm.NewPlugin(otelgorm.WithTracerProvider(tracerProvider), otelgorm.WithAttributes(attribute.String("db.namespace", "logstudy")), otelgorm.WithoutQueryVariables(), otelgorm.WithoutMetrics()))`，再把 db 交给 `query.Use(db)`。每个 GORM 方法都带 `WithContext(ctx)`，插件从 ctx 取当前 HTTP span 作为 parent，自动生成 DB CLIENT span。
 4. `otelgorm.WithoutQueryVariables()` 保留 `db.query.text` 的 SQL 模板（`?` 占位）而不记录 SQL 参数值；`WithoutMetrics()` 表示当前阶段不产出 DB 指标。插件自动标注 `db.system.name=mysql`、`db.operation.name`、`db.collection.name`、`db.query.text`、`server.address` 等。

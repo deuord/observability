@@ -43,7 +43,7 @@ Go 应用
 | `otelgin` | 给每个 HTTP 请求建 SERVER span，并把 span context 放进 `c.Request.Context()` | 不写业务日志 |
 | `otelgorm` | 给每条 GORM 操作建 CLIENT span，自动从 ctx 取 parent | 不记录 SQL 参数值（用 `WithoutQueryVariables()`） |
 | `middleware.AccessLog` | 从 span context 读 `trace_id`/`span_id`，绑定到请求级 slog logger 与响应头 | 不生成随机 trace_id，不创建 span |
-| `telemetry/trace.go` | 建 TracerProvider（OTLP HTTP + BatchSpanProcessor + resource + Sampler）并设全局 | 不写任何 StartSpan 助手 |
+| `telemetry/trace.go` | 建 TracerProvider（OTLP HTTP + BatchSpanProcessor + resource + Sampler），由调用方显式传给 otelgin / otelgorm | 不设全局，不写任何 StartSpan 助手 |
 | Alloy | 一个 OTLP 入口同时接 logs 与 traces，分别扇出 | 不做采样/改写 |
 | Tempo | 存储与查询 trace，本地 WAL + blocks | 不做日志存储 |
 | Grafana | 配 `derivedFields` 与 `tracesToLogsV2` 实现双向跳转 | 不参与数据写入 |
@@ -130,22 +130,26 @@ provider := sdktrace.NewTracerProvider(
     )),
     sdktrace.WithSampler(sdktrace.AlwaysSample()),
 )
-otel.SetTracerProvider(provider)
+// provider 由 main 显式传给 router.New / otelgorm（不设全局）
 ```
 
 **resource 属性必须与 `telemetry/log.go` 完全一致**，否则 Grafana 的 tracesToLogsV2 按 `service.name` 映射标签时对不上。
 
-`main.go` 里先初始化 LoggerProvider，再初始化 TracerProvider；defer 按 LIFO 执行，退出时会自动「先 Shutdown Tracer、再 Shutdown Logger」，保证最后一批 span 和日志都发出去。
+`main.go` 里先初始化 LoggerProvider，再初始化 TracerProvider；`tracerProvider` 不设全局，而是显式传给 `router.New(q, tracerProvider)`（再交给 otelgin）与 `otelgorm.WithTracerProvider(tracerProvider)`。defer 按 LIFO 执行，退出时会自动「先 Shutdown Tracer、再 Shutdown Logger」，保证最后一批 span 和日志都发出去。这种「构造器逐参显式注入」是三种装配方式中的 **2 / 3**，另外两种（logs 的全局注册、metrics 的 Providers 聚合结构）见 [04 · Provider 装配的三种方式](04-provider-wiring.md)。
 
 ### 第 4 步：router 加 otelgin，middleware 改读真实 span
 
-中间件顺序是整套链路的关键，不能颠倒：
+`router.New(q, tracerProvider)` 把 main 里的 provider 显式传给 otelgin；中间件顺序是整套链路的关键，不能颠倒：
 
 ```go
-r.Use(gin.Recovery(), otelgin.Middleware("order-api"), middleware.AccessLog())
+r.Use(
+	gin.Recovery(),
+	otelgin.Middleware("order-api", otelgin.WithTracerProvider(tracerProvider)),
+	middleware.AccessLog(),
+)
 ```
 
-1. `otelgin.Middleware("order-api")` 先建 HTTP server span，并把 span context 注入 `c.Request.Context()`；
+1. `otelgin.Middleware("order-api", otelgin.WithTracerProvider(tracerProvider))` 先建 HTTP server span，并把 span context 注入 `c.Request.Context()`；
 2. `middleware.AccessLog()` 随后从 `trace.SpanContextFromContext(c.Request.Context())` 读取 `TraceID().String()` / `SpanID().String()`，用它们构造请求级 logger 与 `X-Trace-ID` 响应头。
 
 相比 L 阶段，[traces/middleware/accesslog.go](../traces/middleware/accesslog.go) 只改了两处：`traceID/spanID` 来源、logger 多带一个 `span_id`；`request_id` 仍是 6 字节随机值。
@@ -200,7 +204,7 @@ jsonData:
 
 | 参数 / 代码 | 含义 | 为什么这么写 / 怎么改 |
 | --- | --- | --- |
-| `otelgin.Middleware("order-api")` | 参数作为 tracer 名与 SERVER span 的 `service.name` 兜底 | 改成你的服务名；和 resource 的 `service.name` 保持一致 |
+| `otelgin.Middleware("order-api", otelgin.WithTracerProvider(tracerProvider))` | 第一个参数作为 tracer 名与 SERVER span 的 `service.name` 兜底；option 显式传入 TracerProvider | 改成你的服务名；和 resource 的 `service.name` 保持一致；不要删掉 WithTracerProvider |
 | 中间件顺序 | `Recovery → otelgin → AccessLog` | 必须先有 span，日志才能拿到真实 trace_id；把 AccessLog 放前面只会得到全零 trace_id |
 | `sdktrace.WithSampler(AlwaysSample())` | 采样策略 | 学习/本地全采；生产按流量改 `TraceIDRatioBased(0.1)` 或 ParentBased |
 | `sdktrace.WithBatcher(exporter)` | 批量异步导出 span | 避免每次请求同步阻塞；退出前 Shutdown 才会 flush |
@@ -264,10 +268,10 @@ python3 scripts/smoke_crud.py http://127.0.0.1:8081   # 407 checks passed
 
 | 需求 | 改哪里 | 注意点 |
 | --- | --- | --- |
-| 换服务名 / 多服务部署 | `telemetry/log.go`、`trace.go` 的 `service.name`，`otelgin.Middleware("...")` | 三处与 Grafana 的 `service.name → service_name` 映射一致；不同服务用不同名字 |
+| 换服务名 / 多服务部署 | `telemetry/log.go`、`trace.go` 的 `service.name`，`otelgin.Middleware("...", otelgin.WithTracerProvider(tracerProvider))` | 三处与 Grafana 的 `service.name → service_name` 映射一致；不同服务用不同名字 |
 | 生产采样 | `sdktrace.WithSampler(...)` 换 `ParentBased(TraceIDRatioBased(0.1))` | 全采只适合学习；采样后日志与链路仍一致，因为采样决定在根 span 做出并随 context 传播 |
 | 跨服务链路传播 | 下游 HTTP 调用用 `otelhttp.NewTransport(nil)` 或 `otelhttp.NewClient(...)` | 自动注入/提取 W3C `traceparent`，无需手写 span |
-| 加业务子 span | 仅在确实需要细粒度计时处用 `otel.Tracer("...").Start(ctx, "步骤名")` | 不要给每个 CRUD 包装自定义 Tracing 助手；HTTP 和 SQL 已自动覆盖 |
+| 加业务子 span | 仅在确实需要细粒度计时处，把 `tracerProvider` 传进组件并用 `tracerProvider.Tracer("...").Start(ctx, "步骤名")` | 不要给每个 CRUD 包装自定义 Tracing 助手；HTTP 和 SQL 已自动覆盖；去掉全局 Set 后不要再调 `otel.Tracer` |
 | 看 SQL 参数 | 去掉 `otelgorm.WithoutQueryVariables()` | 敏感字段会进 Tempo，生产慎用 |
 | 打开 DB 指标 | 去掉 `otelgorm.WithoutMetrics()` | 同时按 [03-metrics.md](03-metrics.md) 配好 MeterProvider，否则指标无处导出 |
 | 换 Tempo 后端 | 改 `tempo-config.yaml` 的 `storage.trace.backend` 为 `s3`/`gcs` | 单体 local 仅适合本地；多副本需对象存储 + memberlist ring |
@@ -281,6 +285,7 @@ python3 scripts/smoke_crud.py http://127.0.0.1:8081   # 407 checks passed
 | Alloy 报 `tls: first record does not look like a TLS handshake` | `otelcol.exporter.otlp` 默认开 TLS | 在 `client` 下加 `tls { insecure = true }` |
 | Tempo 里只有 HTTP span，没有 DB 子 span | GORM 调用没传 `WithContext(ctx)`，或插件装得太晚 | 确保所有 Gen 查询带 ctx；`db.Use(otelgorm...)` 放在 `query.Use(db)` 之前 |
 | 所有日志 `trace_id` 都是 `00000000000000000000000000000000` | `AccessLog` 注册在 `otelgin` 之前 | 调整中间件顺序为 `Recovery → otelgin → AccessLog` |
+| 所有请求都没有 HTTP span | 删除全局 Set 后没有把 TracerProvider 传给 otelgin | `router.New(q, tracerProvider)`，并给 `otelgin.Middleware(...)` 加 `otelgin.WithTracerProvider(tracerProvider)` |
 | Grafana 日志里的 `TraceID` 链接点不开 | `derivedFields` 的 `url` 没写 `$${__value.raw}` 或 `datasourceUid` 不匹配 | 核对 provisioning 文件里的 `$$` 转义与 Tempo 的 `uid` |
 | Tempo→Loki 跳转查不到日志 | `filterByTraceID` 没开，或 `service.name`/`service_name` 标签对不上 | 按第 6 节四个等式逐项核对 |
 | 手动比对 spanId 永远不相等 | Tempo API 返回 base64，Loki 是 hex | `base64.b64decode(spanId).hex()` 再比 |

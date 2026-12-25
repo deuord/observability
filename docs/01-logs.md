@@ -173,16 +173,18 @@ datasources:
 
 `main.go` 里初始化、注册为默认 logger、退出时 flush：
 
+这一版特意拆成 `NewLoggerProvider`（建 provider）和 `NewSlogHandler`（建 handler）两个函数：main 先 `otel.SetLoggerProvider(logProvider)` 注册全局默认，`otelslog.NewHandler("logstudy")` **不传** `WithLoggerProvider`，otelslog 内部会调 `otel.GetLoggerProvider()` 取到它。这就是**装配方式 1 / 3：全局注册**；三种方式的对照和取舍见 [04 · Provider 装配的三种方式](04-provider-wiring.md)。
+
 ```go
-h, logProvider, err := telemetry.NewSlogHandler(ctx, "localhost:14318")
+logProvider, err := telemetry.NewLoggerProvider(context.Background(), "localhost:14318")
 if err != nil { /* 记错误并退出 */ }
-slog.SetDefault(slog.New(h))
+otel.SetLoggerProvider(logProvider) // 装配方式 1 / 3：全局注册
+slog.SetDefault(slog.New(telemetry.NewSlogHandler()))
 defer func() {
     ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
     defer cancel()
     _ = logProvider.Shutdown(ctx)
 }()
-```
 
 **不能漏 `Shutdown`**：BatchProcessor 队列里没发出去的日志会在进程退出时丢掉。
 

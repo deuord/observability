@@ -11,6 +11,7 @@ import (
 	"syscall"
 	"time"
 
+	"go.opentelemetry.io/otel"
 	"gorm.io/driver/mysql"
 	"gorm.io/gorm"
 	gormlogger "gorm.io/gorm/logger"
@@ -26,13 +27,18 @@ func main() {
 	dsn := fmt.Sprintf("root:%s@tcp(%s)/logstudy?parseTime=true&charset=utf8mb4&loc=Local&clientFoundRows=true",
 		envOr("DB_PASSWORD", "rootpass"), envOr("DB_ADDR", "127.0.0.1:3308"))
 
-	h, provider, err := telemetry.NewSlogHandler(context.Background(), endpoint)
+	provider, err := telemetry.NewLoggerProvider(context.Background(), endpoint)
 	if err != nil {
 		slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 		slog.Error("init otlp log failed", "err", err.Error())
 		os.Exit(1)
 	}
-	slog.SetDefault(slog.New(h))
+	// 装配方式 1 / 3：全局注册。
+	// main 是组合根：把 LoggerProvider 注册为进程级全局默认，之后 otelslog
+	// 的 handler 不传 WithLoggerProvider，也会通过 otel.GetLoggerProvider() 拿到它。
+	// 代价：整个进程只有一个全局 LoggerProvider，测试之间还会互相污染。
+	otel.SetLoggerProvider(provider)
+	slog.SetDefault(slog.New(telemetry.NewSlogHandler()))
 	defer func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
